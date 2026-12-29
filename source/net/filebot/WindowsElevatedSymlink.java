@@ -46,7 +46,7 @@ public class WindowsElevatedSymlink {
 				throw new IOException("File already exists: " + link);
 
 			Files.createDirectories(link.getParentFile().toPath());
-			script.append("[void][Win32.Native]::CreateSymbolicLinkW(" + literal(link.getPath()) + ", " + literal(target.getPath()) + ", " + (target.isDirectory() ? 1 : 0) + ")\r\n");
+			script.append("[void][Win32.Native]::CreateSymbolicLinkW(" + literal(link.getPath()) + ", " + literal(linkTarget(link, target)) + ", " + (target.isDirectory() ? 1 : 0) + ")\r\n");
 		}
 
 		Path file = Files.createTempFile("filebot-symlink", ".ps1");
@@ -64,6 +64,20 @@ public class WindowsElevatedSymlink {
 			if (!Files.isSymbolicLink(link.toPath()))
 				throw new IOException("Symlink was not created (UAC declined or drive not visible to administrator): " + link);
 		}
+	}
+
+	// relative path on the same drive if it leads to the same file, absolute path otherwise
+	private static String linkTarget(File link, File target) {
+		try {
+			Path parent = link.toPath().getParent();
+			Path relative = parent.toRealPath(LinkOption.NOFOLLOW_LINKS).relativize(target.toPath());
+			if (Files.isSameFile(parent.toRealPath().resolve(relative), target.toPath())) {
+				return relative.toString();
+			}
+		} catch (IOException | IllegalArgumentException e) {
+			// different drive
+		}
+		return target.getPath();
 	}
 
 	// base64 encode strings, so that no file name can ever be interpreted as PowerShell code
