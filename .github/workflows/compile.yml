@@ -1,43 +1,48 @@
 name: Compile
 
+# Manual build of all packages, without publishing a release
 on:
   workflow_dispatch:
 
-jobs:
-  compile:
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+jobs:
+
+  # ---------------------------------------------------------------------
+  # Linux: .deb (with bundled JRE), .deb (universal, no JRE), portable .tar.xz
+  # ---------------------------------------------------------------------
+  build-linux:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      # build.xml's "revision" target runs `git rev-list --count master`, which needs a
-      # local branch literally named "master" (not just a detached HEAD, e.g. on PR builds)
       - name: Ensure local 'master' ref exists
         run: git show-ref --verify --quiet refs/heads/master || git branch master origin/master
 
-      - name: Set up JDK 11
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '11'
 
-      - name: Install Ant + Ivy
-        run: sudo apt-get update && sudo apt-get install -y ant ivy
+      - name: Install Ant
+        run: sudo apt-get update && sudo apt-get install -y ant
 
-      # ant jar's OS-Test/doUnix step downloads its own JDK 11.0.2 + JavaFX 11.0.2 SDK
-      # into cache/ via cache/get-java.sh and cache/get-jfx.sh (see app.properties for versions)
+      - name: Install Ivy (as Ant global lib)
+        shell: bash
+        run: |
+          mkdir -p ~/.ant/lib
+          curl -fsSL -o ~/.ant/lib/ivy.jar https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.2/ivy-2.5.2.jar
+
       - name: Cache downloaded JDK/JavaFX archives
         uses: actions/cache@v4
         with:
           path: |
             cache/*.tar.gz
             cache/*.zip
-            cache/jdk-*
-            cache/javafx-sdk-*
-          key: filebot-toolchain-${{ hashFiles('app.properties') }}
+          key: filebot-toolchain-linux-${{ hashFiles('app.properties') }}
 
       - name: Cache Ivy dependencies
         uses: actions/cache@v4
@@ -45,16 +50,153 @@ jobs:
           path: lib/ivy
           key: ivy-${{ hashFiles('ivy.xml') }}
 
-      - name: Resolve dependencies (Ivy)
-        run: ant resolve
+      - run: ant resolve
 
-      - name: Compile (ant jar)
-        run: ant jar
+      # Ant's own <tar compression="xz"> task needs the XZ for Java library on ANT's
+      # classpath (not just the app's) to produce .tar.xz output
+      - name: Add XZ for Java to Ant's classpath
+        shell: bash
+        run: cp lib/ivy/jar/xz.jar ~/.ant/lib/
 
-      - name: Upload build artifact
-        if: always()
-        uses: actions/upload-artifact@v4
+      - run: ant jar
+      - run: ant deb
+      - run: ant deb-universal
+      - run: ant tar
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: filebot-jar
-          path: dist/lib/*.jar
+          name: linux-packages
+          path: |
+            dist/*.deb
+            dist/*.tar.xz
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------
+  # Windows: portable .zip (with bundled JRE), .msi installer (x64)
+  # ---------------------------------------------------------------------
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ensure local 'master' ref exists
+        shell: bash
+        run: git show-ref --verify --quiet refs/heads/master || git branch master origin/master
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+
+      - name: Install Ant + WiX Toolset
+        shell: pwsh
+        run: |
+          choco install ant -y
+          choco install wixtoolset -y
+          $wixBin = Get-ChildItem "C:\Program Files (x86)\WiX Toolset*" -Directory | Select-Object -First 1
+          echo "$($wixBin.FullName)\bin" >> $env:GITHUB_PATH
+
+      - name: Install Ivy (as Ant global lib)
+        shell: bash
+        run: |
+          mkdir -p ~/.ant/lib
+          curl -fsSL -o ~/.ant/lib/ivy.jar https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.2/ivy-2.5.2.jar
+
+      - name: Cache downloaded JDK/JavaFX archives
+        uses: actions/cache@v4
+        with:
+          path: |
+            cache/*.tar.gz
+            cache/*.zip
+          key: filebot-toolchain-windows-${{ hashFiles('app.properties') }}
+
+      - name: Cache Ivy dependencies
+        uses: actions/cache@v4
+        with:
+          path: lib/ivy
+          key: ivy-${{ hashFiles('ivy.xml') }}
+
+      - run: ant resolve
+      - run: ant jar
+      - run: ant zip
+      - run: ant msi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: |
+            dist/*.zip
+            dist/*.msi
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------
+  # macOS: .app bundle (as .app.tar.xz), .dmg, .pkg installer
+  # ---------------------------------------------------------------------
+  build-macos:
+    # This build script downloads/bundles x86_64-only JDK/JavaFX/native libs throughout,
+    # so it needs an Intel runner, not the arm64 (Apple Silicon) default macos-latest
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ensure local 'master' ref exists
+        run: git show-ref --verify --quiet refs/heads/master || git branch master origin/master
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Install Ant + appdmg
+        run: |
+          brew install ant
+          npm install -g appdmg
+
+      - name: Install Ivy (as Ant global lib)
+        run: |
+          mkdir -p ~/.ant/lib
+          curl -fsSL -o ~/.ant/lib/ivy.jar https://repo1.maven.org/maven2/org/apache/ivy/ivy/2.5.2/ivy-2.5.2.jar
+
+      - name: Cache downloaded JDK/JavaFX archives
+        uses: actions/cache@v4
+        with:
+          path: |
+            cache/*.tar.gz
+            cache/*.zip
+          key: filebot-toolchain-macos-${{ hashFiles('app.properties') }}
+
+      - name: Cache Ivy dependencies
+        uses: actions/cache@v4
+        with:
+          path: lib/ivy
+          key: ivy-${{ hashFiles('ivy.xml') }}
+
+      - run: ant resolve
+
+      # Ant's own <tar compression="xz"> task (used by the "app" target) needs XZ for
+      # Java on ANT's classpath, not just the app's
+      - name: Add XZ for Java to Ant's classpath
+        run: cp lib/ivy/jar/xz.jar ~/.ant/lib/
+
+      - run: ant jar
+      - run: ant app
+      - name: Build .pkg installer
+        continue-on-error: true # unsigned pkgbuild/productbuild may fail without a Developer ID cert
+        run: ant pkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-packages
+          path: |
+            dist/*.dmg
+            dist/*.app.tar.xz
+            dist/*.pkg
           if-no-files-found: warn
