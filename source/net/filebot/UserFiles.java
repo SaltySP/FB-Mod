@@ -96,7 +96,13 @@ public class UserFiles {
 	}
 
 	public static File showOpenDialogSelectFolder(File defaultFile, String title, ActionEvent evt) {
-		List<File> folder = defaultFileChooser.showLoadDialogSelectFiles(true, false, defaultFile, null, title, evt);
+		// Swing JFileChooser resolves .lnk files on Windows, which can pop up "Problem with Shortcut" errors
+		FileChooser chooser = defaultFileChooser;
+		if (chooser == FileChooser.Swing && System.getProperty("os.name").startsWith("Windows")) {
+			chooser = FileChooser.JavaFX;
+		}
+
+		List<File> folder = chooser.showLoadDialogSelectFiles(true, false, defaultFile, null, title, evt);
 		return folder.size() > 0 ? folder.get(0) : null;
 	}
 
