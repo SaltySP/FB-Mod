@@ -22,7 +22,7 @@ on:
       macos:
         description: 'Build macOS packages'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -159,7 +159,8 @@ jobs:
   # macOS: .app bundle (as .app.tar.xz), .dmg, .pkg installer
   # ---------------------------------------------------------------------
   build-macos:
-    if: github.event_name == 'push' || inputs.macos
+    # Manual runs only, when ticked; tag pushes skip macOS
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
     # This build script downloads/bundles x86_64-only JDK/JavaFX/native libs throughout,
     # so it needs an Intel runner, not the arm64 (Apple Silicon) default macos-latest
     runs-on: macos-15-intel
