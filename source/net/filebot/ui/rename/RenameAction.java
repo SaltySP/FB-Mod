@@ -42,6 +42,7 @@ import net.filebot.MediaTypes;
 import net.filebot.NativeRenameAction;
 import net.filebot.ResourceManager;
 import net.filebot.StandardRenameAction;
+import net.filebot.WindowsElevatedSymlink;
 import net.filebot.UserFiles;
 import net.filebot.platform.mac.MacAppUtilities;
 import net.filebot.similarity.Match;
@@ -301,6 +302,23 @@ class RenameAction extends AbstractAction {
 
 		@Override
 		public Map<File, File> call(Consumer<String> message, BiConsumer<Long, Long> progress, Supplier<Boolean> cancelled) throws Exception {
+			// ask for administrator rights once for the whole batch if Windows won't let us create symlinks
+			if (action == StandardRenameAction.SYMLINK && WindowsElevatedSymlink.isRequired()) {
+				Map<File, File> links = new LinkedHashMap<File, File>();
+				renameMap.forEach((from, to) -> {
+					File destination = resolve(from, to);
+					if (!equalsCaseSensitive(from, destination)) {
+						links.put(destination, from);
+					}
+				});
+
+				if (!links.isEmpty()) {
+					WindowsElevatedSymlink.create(links);
+				}
+				renameLog.putAll(renameMap);
+				return renameLog;
+			}
+
 			for (Entry<File, File> mapping : renameMap.entrySet()) {
 				if (cancelled.get()) {
 					return renameLog;
