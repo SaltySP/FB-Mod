@@ -11,6 +11,18 @@ on:
       tag:
         description: 'Existing tag to build and release'
         required: true
+      linux:
+        description: 'Build Linux packages'
+        type: boolean
+        default: true
+      windows:
+        description: 'Build Windows packages'
+        type: boolean
+        default: true
+      macos:
+        description: 'Build macOS packages'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -21,6 +33,7 @@ jobs:
   # Linux: .deb (with bundled JRE), .deb (universal, no JRE), portable .tar.xz
   # ---------------------------------------------------------------------
   build-linux:
+    if: github.event_name == 'push' || inputs.linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +97,7 @@ jobs:
   # Windows: portable .zip (with bundled JRE), .msi installer (x64)
   # ---------------------------------------------------------------------
   build-windows:
+    if: github.event_name == 'push' || inputs.windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -145,6 +159,7 @@ jobs:
   # macOS: .app bundle (as .app.tar.xz), .dmg, .pkg installer
   # ---------------------------------------------------------------------
   build-macos:
+    if: github.event_name == 'push' || inputs.macos
     # This build script downloads/bundles x86_64-only JDK/JavaFX/native libs throughout,
     # so it needs an Intel runner, not the arm64 (Apple Silicon) default macos-latest
     runs-on: macos-15-intel
@@ -217,6 +232,8 @@ jobs:
   # ---------------------------------------------------------------------
   release:
     needs: [ build-linux, build-windows, build-macos ]
+    # Run when some platforms were skipped, but not if any failed or nothing was built
+    if: ${{ !failure() && !cancelled() && contains(needs.*.result, 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
